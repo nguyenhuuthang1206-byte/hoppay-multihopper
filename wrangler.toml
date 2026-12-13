@@ -1,0 +1,12 @@
+name = "hoppay-multihopper"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+preview_urls = false
+
+[vars]
+MULTIHOPPER_ENV = "mainnet"
+DEFAULT_HOPS = "5"
+DEFAULT_ARRIVAL_SECONDS = "180"
+
+# Set secret via: npx wrangler secret put MULTIHOPPER_API_KEY

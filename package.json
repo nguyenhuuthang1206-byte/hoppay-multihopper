@@ -1,0 +1,12 @@
+{
+  "name": "hoppay-multihopper",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Routed Solana payroll, Multi-Send payouts, and private transfers powered by MultiHopper API + MCP.",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "test": "node --test tests/*.test.mjs"
+  }
+}
