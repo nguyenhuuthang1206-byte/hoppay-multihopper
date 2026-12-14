@@ -122,6 +122,9 @@ export function renderAppHtml({ envMode, hasApiKey }) {
     <div class="row-btns">
       <button class="btn-sec" onclick="estimateSingle()">Estimate Route Fee</button>
       <button class="btn-primary" onclick="createSingle()">Create Routed Transfer</button>
+      <button id="btn-sign-single" class="btn-sec" style="display:none;border-color:var(--green);color:#6ee7b7" onclick="signLatest('single')">Sign &amp; Send via Phantom</button>
+      <button class="btn-sec" onclick="exportReceipt('single','csv')">Receipt CSV</button>
+      <button class="btn-sec" onclick="exportReceipt('single','json')">Receipt JSON</button>
     </div>
     <pre id="out-single" class="out"></pre>
   </div>
@@ -148,6 +151,9 @@ export function renderAppHtml({ envMode, hasApiKey }) {
     <div class="row-btns">
       <button class="btn-sec" onclick="estimateMulti()">Validate &amp; Quote Batch</button>
       <button class="btn-primary" onclick="createMulti()">Create Multi-Send Payout</button>
+      <button id="btn-sign-multi" class="btn-sec" style="display:none;border-color:var(--green);color:#6ee7b7" onclick="signLatest('multi')">Sign Batch via Phantom</button>
+      <button class="btn-sec" onclick="exportReceipt('multi','csv')">Payroll Receipt CSV</button>
+      <button class="btn-sec" onclick="exportReceipt('multi','json')">Payroll Receipt JSON</button>
     </div>
     <pre id="out-multi" class="out"></pre>
   </div>
@@ -158,9 +164,11 @@ export function renderAppHtml({ envMode, hasApiKey }) {
         <label>Transfer ID</label>
         <input id="t-id" type="text" placeholder="tr_..." />
       </div>
-      <div class="field" style="display:flex;align-items:flex-end;gap:10px">
+      <div class="field" style="display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap">
         <button class="btn-primary" onclick="trackTransfer()">Check Status</button>
         <button class="btn-sec" onclick="checkUsage()">Integration Usage</button>
+        <button class="btn-sec" onclick="exportReceipt('track','csv')">Export CSV</button>
+        <button class="btn-sec" onclick="exportReceipt('track','json')">Export JSON</button>
       </div>
     </div>
     <pre id="out-track" class="out"></pre>
@@ -178,6 +186,9 @@ export function renderAppHtml({ envMode, hasApiKey }) {
 
 <script>
 let connectedWallet = "";
+let connectedProvider = null;
+const lastResults = { single: null, multi: null, track: null };
+
 function switchTab(id, btn){
   document.querySelectorAll('.tab').forEach(b=>b.classList.remove('active'));
   document.querySelectorAll('.panel').forEach(p=>p.classList.remove('active'));
@@ -185,18 +196,90 @@ function switchTab(id, btn){
   document.getElementById('tab-'+id).classList.add('active');
 }
 async function connectWallet(){
-  const provider = window.solana || window.phantom?.solana || window.solflare;
+  const provider = window.phantom?.solana || window.solana || window.solflare;
   if(!provider){ alert('Install Phantom, Solflare, or Backpack to sign live Solana transfers.'); return; }
   try {
     const resp = await provider.connect();
+    connectedProvider = provider;
     connectedWallet = resp.publicKey.toString();
-    document.getElementById('walletBtn').textContent = connectedWallet.slice(0,4)+'...'+connectedWallet.slice(-4);
+    document.getElementById('walletBtn').textContent = 'Phantom: ' + connectedWallet.slice(0,4)+'...'+connectedWallet.slice(-4);
   } catch(e){ alert('Wallet connection cancelled'); }
 }
 function show(id, data){
   const el = document.getElementById(id);
   el.textContent = typeof data === 'string' ? data : JSON.stringify(data, null, 2);
   el.classList.add('show');
+}
+function extractUnsignedTx(res){
+  if(!res || typeof res !== 'object') return null;
+  return res.unsignedTransaction || res.serializedTransaction || res.transaction || res.data?.unsignedTransaction || res.data?.transaction || null;
+}
+function b64ToBytes(b64){
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for(let i=0;i<bin.length;i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+async function signLatest(mode){
+  const res = lastResults[mode];
+  const txB64 = extractUnsignedTx(res);
+  if(!txB64){ show('out-'+mode, 'No unsigned transaction payload returned yet. Create a transfer first.'); return; }
+  if(!connectedProvider){ await connectWallet(); if(!connectedProvider) return; }
+  try {
+    show('out-'+mode, 'Requesting Phantom signature...');
+    const bytes = b64ToBytes(txB64);
+    const sigRes = connectedProvider.signAndSendTransaction
+      ? await connectedProvider.signAndSendTransaction({ serialize: () => bytes, serializeMessage: () => bytes })
+      : await connectedProvider.request({ method: 'signAndSendTransaction', params: { message: txB64 } });
+    const sig = sigRes?.signature || String(sigRes || '');
+    lastResults[mode] = { ...res, txSignature: sig, solscanUrl: sig ? 'https://solscan.io/tx/' + sig : '' };
+    show('out-'+mode, lastResults[mode]);
+  } catch(e){
+    show('out-'+mode, { error: 'Phantom signing cancelled or rejected', detail: String(e?.message || e) });
+  }
+}
+function buildReceiptRow(mode, res){
+  const now = new Date().toISOString();
+  const id = res?.transferId || res?.id || res?.data?.id || 'quote-' + Date.now();
+  const token = mode === 'single' ? document.getElementById('s-token').value : (mode === 'multi' ? document.getElementById('m-token').value : (res?.token || 'SOL/USDC'));
+  const amount = mode === 'single' ? document.getElementById('s-amount').value : (res?.totalAmountTokens || res?.amountTokens || '');
+  const hops = mode === 'single' ? document.getElementById('s-hops').value : (mode === 'multi' ? document.getElementById('m-hops').value : (res?.hops || ''));
+  return {
+    timestamp_utc: now,
+    mode,
+    transfer_id: id,
+    source_wallet: connectedWallet || 'not_connected',
+    token,
+    amount,
+    hops,
+    fee_pct: '0.50%',
+    compliance: 'TRM Labs Screened',
+    tx_signature: res?.txSignature || '',
+    status: res?.status || (res?.ok === false ? 'error' : 'quoted_or_created')
+  };
+}
+function downloadFile(filename, content, mime){
+  const blob = new Blob([content], { type: mime });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); }, 250);
+}
+function exportReceipt(mode, fmt){
+  const res = lastResults[mode];
+  if(!res){ show('out-'+mode, 'Run a quote, transfer, or status check first to generate a receipt.'); return; }
+  const row = buildReceiptRow(mode, res);
+  const stamp = row.timestamp_utc.replace(/[:.]/g,'-').slice(0,19);
+  if(fmt === 'json'){
+    downloadFile('hoppay-receipt-' + mode + '-' + stamp + '.json', JSON.stringify({ receipt: row, raw: res }, null, 2), 'application/json');
+  } else {
+    const keys = Object.keys(row);
+    const esc = v => '"' + String(v ?? '').replace(/"/g,'""') + '"';
+    const csv = keys.join(',') + '\n' + keys.map(k => esc(row[k])).join(',') + '\n';
+    downloadFile('hoppay-receipt-' + mode + '-' + stamp + '.csv', csv, 'text/csv;charset=utf-8');
+  }
 }
 async function postJson(path, body){
   const r = await fetch(path, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
@@ -209,6 +292,7 @@ async function estimateSingle(){
     amountTokens: document.getElementById('s-amount').value,
     hops: Number(document.getElementById('s-hops').value)
   });
+  lastResults.single = res;
   show('out-single', res);
 }
 async function createSingle(){
@@ -221,6 +305,8 @@ async function createSingle(){
     hops: Number(document.getElementById('s-hops').value),
     arrivalSeconds: Number(document.getElementById('s-arrival').value)
   });
+  lastResults.single = res;
+  document.getElementById('btn-sign-single').style.display = extractUnsignedTx(res) ? 'inline-block' : 'none';
   show('out-single', res);
 }
 async function estimateMulti(){
@@ -230,6 +316,7 @@ async function estimateMulti(){
     hops: Number(document.getElementById('m-hops').value),
     csv: document.getElementById('m-csv').value
   });
+  lastResults.multi = res;
   show('out-multi', res);
 }
 async function createMulti(){
@@ -240,6 +327,8 @@ async function createMulti(){
     sourceOwner: connectedWallet || '9vukPnZVjyGdqxM3779QQh4AcGhC99oPsLhfg77gJW2Q',
     csv: document.getElementById('m-csv').value
   });
+  lastResults.multi = res;
+  document.getElementById('btn-sign-multi').style.display = extractUnsignedTx(res) ? 'inline-block' : 'none';
   show('out-multi', res);
 }
 async function trackTransfer(){
@@ -247,12 +336,16 @@ async function trackTransfer(){
   if(!id){ show('out-track', 'Enter a transfer ID first.'); return; }
   show('out-track', 'Querying transfer status...');
   const r = await fetch('/api/transfers/'+encodeURIComponent(id));
-  show('out-track', await r.json());
+  const data = await r.json();
+  lastResults.track = data;
+  show('out-track', data);
 }
 async function checkUsage(){
   show('out-track', 'Querying integration usage...');
   const r = await fetch('/api/usage');
-  show('out-track', await r.json());
+  const data = await r.json();
+  lastResults.track = data;
+  show('out-track', data);
 }
 </script>
 </body>
