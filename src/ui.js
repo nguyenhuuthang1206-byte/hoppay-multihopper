@@ -172,6 +172,15 @@ export function renderAppHtml({ envMode, hasApiKey }) {
       </div>
     </div>
     <pre id="out-track" class="out"></pre>
+    <div class="field" style="margin-top:18px">
+      <label>Watch several transfers (one ID per line, up to 20)</label>
+      <textarea id="w-ids" placeholder="Transfer IDs"></textarea>
+    </div>
+    <div class="row-btns">
+      <button class="btn-primary" onclick="startWatch()">Watch Batch</button>
+      <button class="btn-sec" onclick="stopWatch('Stopped.')">Stop</button>
+    </div>
+    <pre id="out-watch" class="out"></pre>
   </div>
 
   <footer class="foot">
@@ -277,7 +286,7 @@ function exportReceipt(mode, fmt){
   } else {
     const keys = Object.keys(row);
     const esc = v => '"' + String(v ?? '').replace(/"/g,'""') + '"';
-    const csv = keys.join(',') + '\n' + keys.map(k => esc(row[k])).join(',') + '\n';
+    const csv = keys.join(',') + '\\n' + keys.map(k => esc(row[k])).join(',') + '\\n';
     downloadFile('hoppay-receipt-' + mode + '-' + stamp + '.csv', csv, 'text/csv;charset=utf-8');
   }
 }
@@ -339,6 +348,47 @@ async function trackTransfer(){
   const data = await r.json();
   lastResults.track = data;
   show('out-track', data);
+}
+let watchRun = 0;
+const FINAL_STATUS = /^(completed|complete|failed|cancelled|canceled|expired|refunded)$/i;
+function parseWatchIds(text){
+  return [...new Set(String(text || '').split(/[\\s,]+/).filter(Boolean))].slice(0, 20);
+}
+async function fetchStatus(id){
+  try {
+    const r = await fetch('/api/transfers/'+encodeURIComponent(id));
+    const d = await r.json();
+    if(!r.ok) return { id, status: 'error ' + r.status, done: false };
+    const status = String(d.status || d.data?.status || 'unknown');
+    return { id, status, done: FINAL_STATUS.test(status) };
+  } catch(e){ return { id, status: 'network error', done: false }; }
+}
+function stopWatch(note){
+  watchRun++;
+  const el = document.getElementById('out-watch');
+  if(note && el.textContent) el.textContent += '\\n' + note;
+}
+async function startWatch(){
+  const ids = parseWatchIds(document.getElementById('w-ids').value);
+  if(!ids.length){ show('out-watch', 'Enter at least one transfer ID.'); return; }
+  const run = ++watchRun;
+  const rows = new Map(ids.map(id => [id, { id, status: 'pending check', done: false }]));
+  for(let round = 1; round <= 30; round++){
+    for(const row of rows.values()){
+      if(row.done) continue;
+      const next = await fetchStatus(row.id);
+      if(run !== watchRun) return;
+      rows.set(row.id, next);
+    }
+    const all = [...rows.values()];
+    const done = all.filter(r => r.done).length;
+    show('out-watch', 'Check ' + round + '/30 - ' + done + '/' + all.length + ' finished\\n' + all.map(r => r.id + '  ' + r.status).join('\\n'));
+    lastResults.track = { transfers: all };
+    if(done === all.length) return;
+    await new Promise(res => setTimeout(res, 10000));
+    if(run !== watchRun) return;
+  }
+  stopWatch('Stopped after 30 checks. Press Watch Batch to continue.');
 }
 async function checkUsage(){
   show('out-track', 'Querying integration usage...');
