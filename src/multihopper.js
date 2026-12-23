@@ -59,10 +59,16 @@ export function toRawAmount(amountStr, decimals) {
   return raw.toString();
 }
 
-export function clampHops(hops, fallback = 5) {
+export function fromRawAmount(raw, decimals) {
+  const s = BigInt(raw).toString().padStart(decimals + 1, "0");
+  const frac = s.slice(-decimals).replace(/0+$/, "");
+  return s.slice(0, -decimals) + (frac ? "." + frac : "");
+}
+
+export function clampHops(hops, fallback = 3) {
   const n = Number.parseInt(hops ?? fallback, 10);
   if (!Number.isFinite(n)) return fallback;
-  return Math.min(12, Math.max(2, n));
+  return Math.min(10, Math.max(1, n));
 }
 
 export function clampArrivalSeconds(sec, fallback = 180) {
@@ -96,28 +102,59 @@ export function parseCsvDestinations(csvText) {
   return out;
 }
 
-export function buildPreviewEstimate({ token, amountTokens, hops }) {
+// Orientation only. Mirrors the public v2 price list: 0.5%, a hop fee that starts above $50,
+// about 7,000 lamports per route transaction and $0.04 per screened wallet.
+// The exact total comes back when the transfer is created.
+export function buildEstimate({ token, amountTokens, hops, destinations = 1, solPriceUsd = null, usdValue = null }) {
   const amt = Number(amountTokens);
-  const feeBps = 50; // 0.50% standard tier (0.25% integrator + 0.25% protocol)
-  const feeTokens = +(amt * (feeBps / 10000)).toFixed(token.decimals > 6 ? 6 : token.decimals);
-  const flatLamports = hops * 6000;
+  const feeBps = 50;
+  const estimatedFeeTokens = +(amt * (feeBps / 10000)).toFixed(token.decimals);
+  const networkFeeLamports = (hops + destinations + 3) * 7000;
+  const screens = 1 + destinations;
+  const screeningFeeLamports = solPriceUsd ? Math.round((screens * 0.04 * 1e9) / solPriceUsd) : null;
+  const intermediateHops = destinations > 1 ? hops : hops - 1;
+  const ramp = usdValue === null ? null : Math.min(1, Math.max(0, (usdValue - 50) / 450));
+  const hopFeeLamports = ramp === null ? null : Math.round(ramp * 2000000 * intermediateHops);
+  const known = screeningFeeLamports !== null && hopFeeLamports !== null;
   return {
-    mode: "preview_no_api_key",
-    tier: "standard",
+    kind: "estimate",
     tokenSymbol: token.symbol,
-    tokenMint: token.mint,
     amountTokens: String(amountTokens),
     hops,
+    destinations,
     percentFeeBps: feeBps,
     integratorShareBps: 25,
-    estimatedFeeTokens: feeTokens,
-    totalFlatFeeLamports: flatLamports,
-    compliance: "TRM Labs screening enabled on live routes",
-    note: "Attach MULTIHOPPER_API_KEY secret to execute live routed transactions on Solana.",
+    estimatedFeeTokens,
+    hopFeeLamports,
+    networkFeeLamports,
+    screens,
+    screeningFeeLamports,
+    estimatedSolFees: known ? (hopFeeLamports + networkFeeLamports + screeningFeeLamports) / 1e9 : null,
+    note: "Estimate. The exact total is returned when you create the transfer, before you sign.",
   };
 }
 
-export async function callMultiHopper(env, method, path, body = null, fetchImpl = fetch) {
+const RPC_URLS = ["https://solana-rpc.publicnode.com", "https://api.mainnet-beta.solana.com"];
+
+export async function getLatestBlockhash(env, fetchImpl = fetch) {
+  const devnet = String(env?.MULTIHOPPER_ENV || "mainnet").toLowerCase() === "devnet";
+  for (const url of devnet ? ["https://api.devnet.solana.com"] : RPC_URLS) {
+    try {
+      const r = await fetchImpl(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getLatestBlockhash", params: [{ commitment: "confirmed" }] }),
+      });
+      const v = (await r.json())?.result?.value;
+      if (v?.blockhash) return v;
+    } catch {
+      // try the next endpoint
+    }
+  }
+  return null;
+}
+
+export async function callMultiHopper(env, method, path, body = null, fetchImpl = fetch, extraHeaders = {}) {
   const apiKey = env?.MULTIHOPPER_API_KEY;
   if (!apiKey) {
     return { ok: false, status: 503, noKey: true, error: "MULTIHOPPER_API_KEY not configured" };
@@ -126,6 +163,7 @@ export async function callMultiHopper(env, method, path, body = null, fetchImpl 
   const headers = {
     "x-api-key": apiKey,
     Accept: "application/json",
+    ...extraHeaders,
   };
   const init = { method, headers };
   if (body !== null) {

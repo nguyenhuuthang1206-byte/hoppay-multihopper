@@ -95,14 +95,14 @@ export function renderAppHtml({ envMode, hasApiKey }) {
       <div class="field">
         <label>Token</label>
         <select id="s-token">
-          <option value="USDC">USDC (Solana)</option>
           <option value="SOL">SOL (Native)</option>
+          <option value="USDC">USDC (Solana)</option>
           <option value="USDT">USDT (Solana)</option>
         </select>
       </div>
       <div class="field">
         <label>Amount</label>
-        <input id="s-amount" type="text" value="100" placeholder="100" />
+        <input id="s-amount" type="text" value="0.01" placeholder="0.01" />
       </div>
     </div>
     <div class="field">
@@ -111,12 +111,12 @@ export function renderAppHtml({ envMode, hasApiKey }) {
     </div>
     <div class="grid2">
       <div class="field">
-        <label>Hop Count (2–12)</label>
-        <input id="s-hops" type="number" min="2" max="12" value="5" />
+        <label>Hop Count (1–10)</label>
+        <input id="s-hops" type="number" min="1" max="10" value="3" />
       </div>
       <div class="field">
         <label>Target Arrival Window (seconds)</label>
-        <input id="s-arrival" type="number" min="30" max="86400" value="180" />
+        <input id="s-arrival" type="number" min="30" max="86400" value="600" />
       </div>
     </div>
     <div class="row-btns">
@@ -134,14 +134,14 @@ export function renderAppHtml({ envMode, hasApiKey }) {
       <div class="field">
         <label>Batch Token</label>
         <select id="m-token">
-          <option value="USDC">USDC (Solana)</option>
           <option value="SOL">SOL (Native)</option>
+          <option value="USDC">USDC (Solana)</option>
           <option value="USDT">USDT (Solana)</option>
         </select>
       </div>
       <div class="field">
-        <label>Hops per Route (2–12)</label>
-        <input id="m-hops" type="number" min="2" max="12" value="4" />
+        <label>Hops per Route (1–10)</label>
+        <input id="m-hops" type="number" min="1" max="10" value="3" />
       </div>
     </div>
     <div class="field">
@@ -162,7 +162,7 @@ export function renderAppHtml({ envMode, hasApiKey }) {
     <div class="grid2">
       <div class="field">
         <label>Transfer ID</label>
-        <input id="t-id" type="text" placeholder="tr_..." />
+        <input id="t-id" type="text" placeholder="64-character transfer ID" />
       </div>
       <div class="field" style="display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap">
         <button class="btn-primary" onclick="trackTransfer()">Check Status</button>
@@ -193,6 +193,7 @@ export function renderAppHtml({ envMode, hasApiKey }) {
   </footer>
 </div>
 
+<script src="https://cdn.jsdelivr.net/npm/@solana/web3.js@1.98.4/lib/index.iife.min.js" integrity="sha384-I45YF+S0YGWIolUyTksLk9TNtTqaDgZg8e6T1OoBoJvvFmphqYNIPZw3Kl0TkZNN" crossorigin="anonymous"></script>
 <script>
 let connectedWallet = "";
 let connectedProvider = null;
@@ -212,59 +213,134 @@ async function connectWallet(){
     connectedProvider = provider;
     connectedWallet = resp.publicKey.toString();
     document.getElementById('walletBtn').textContent = 'Phantom: ' + connectedWallet.slice(0,4)+'...'+connectedWallet.slice(-4);
-  } catch(e){ alert('Wallet connection cancelled'); }
+    return true;
+  } catch(e){ return false; }
 }
 function show(id, data){
   const el = document.getElementById(id);
   el.textContent = typeof data === 'string' ? data : JSON.stringify(data, null, 2);
   el.classList.add('show');
 }
-function extractUnsignedTx(res){
-  if(!res || typeof res !== 'object') return null;
-  return res.unsignedTransaction || res.serializedTransaction || res.transaction || res.data?.unsignedTransaction || res.data?.transaction || null;
+const PROGRAMS = {
+  token: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA',
+  ata: 'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL'
+};
+const TOKEN_DECIMALS = { SOL: 9, USDC: 6, USDT: 6 };
+function rawToUi(raw, decimals){
+  const s = String(raw).padStart(decimals + 1, '0');
+  const frac = s.slice(-decimals).replace(/0+$/, '');
+  return s.slice(0, -decimals) + (frac ? '.' + frac : '');
 }
-function b64ToBytes(b64){
-  const bin = atob(b64);
-  const out = new Uint8Array(bin.length);
-  for(let i=0;i<bin.length;i++) out[i] = bin.charCodeAt(i);
+function isPayable(res){ return Boolean(res && res.status === 'awaiting_payment' && res.payment && res.payment.address); }
+function u64le(value){
+  let v = BigInt(value);
+  const out = new Uint8Array(8);
+  for(let i=0;i<8;i++){ out[i] = Number(v & 255n); v >>= 8n; }
   return out;
+}
+// One plain payment: a SOL transfer, or a token transfer plus its SOL fees in the same transaction.
+function buildPaymentTx(web3, res, payerAddress, blockhash){
+  const payer = new web3.PublicKey(payerAddress);
+  const to = new web3.PublicKey(res.payment.address);
+  const tx = new web3.Transaction({ feePayer: payer, recentBlockhash: blockhash });
+  if(!res.tokenMint){
+    return tx.add(web3.SystemProgram.transfer({ fromPubkey: payer, toPubkey: to, lamports: BigInt(res.payment.amount) }));
+  }
+  const program = new web3.PublicKey(PROGRAMS.token);
+  const mint = new web3.PublicKey(res.tokenMint);
+  const source = web3.PublicKey.findProgramAddressSync(
+    [payer.toBytes(), program.toBytes(), mint.toBytes()], new web3.PublicKey(PROGRAMS.ata))[0];
+  const data = new Uint8Array(10);
+  data[0] = 12; // TransferChecked
+  data.set(u64le(res.payment.amount), 1);
+  data[9] = 6; // USDC and USDT
+  tx.add(new web3.TransactionInstruction({
+    programId: program,
+    keys: [
+      { pubkey: source, isSigner: false, isWritable: true },
+      { pubkey: mint, isSigner: false, isWritable: false },
+      { pubkey: new web3.PublicKey(res.payment.tokenAccount), isSigner: false, isWritable: true },
+      { pubkey: payer, isSigner: true, isWritable: false }
+    ],
+    data
+  }));
+  if(BigInt(res.payment.solAmount || 0) > 0n){
+    tx.add(web3.SystemProgram.transfer({ fromPubkey: payer, toPubkey: to, lamports: BigInt(res.payment.solAmount) }));
+  }
+  return tx;
+}
+function describeCreated(mode, res){
+  if(!isPayable(res)) return res;
+  const token = document.getElementById(mode === 'single' ? 's-token' : 'm-token').value;
+  const dec = TOKEN_DECIMALS[token];
+  const sol = res.payment.solAmount ? ' + ' + rawToUi(res.payment.solAmount, 9) + ' SOL fees' : '';
+  return 'Ready to sign. Nothing has been sent yet.\\n\\n'
+    + 'You pay       ' + rawToUi(res.payment.amount, dec) + ' ' + token + sol + '\\n'
+    + 'Delivered     ' + rawToUi(res.amount, dec) + ' ' + token + '\\n'
+    + 'Pay before    ' + res.payment.payBy + '\\n'
+    + 'Refunds go to ' + res.refundAddress + '\\n'
+    + 'Transfer ID   ' + res.transferId;
+}
+async function requireWallet(mode){
+  if(connectedProvider || await connectWallet()) return true;
+  show('out-'+mode, 'Connect a wallet first. It pays for the transfer and receives any refund.');
+  return false;
 }
 async function signLatest(mode){
   const res = lastResults[mode];
-  const txB64 = extractUnsignedTx(res);
-  if(!txB64){ show('out-'+mode, 'No unsigned transaction payload returned yet. Create a transfer first.'); return; }
-  if(!connectedProvider){ await connectWallet(); if(!connectedProvider) return; }
+  if(!isPayable(res)){ show('out-'+mode, 'Create a transfer first.'); return; }
+  if(!(await requireWallet(mode))) return;
+  if(connectedWallet !== res.refundAddress){ show('out-'+mode, 'This transfer was created for another wallet. Create it again.'); return; }
   try {
-    show('out-'+mode, 'Requesting Phantom signature...');
-    const bytes = b64ToBytes(txB64);
-    const sigRes = connectedProvider.signAndSendTransaction
-      ? await connectedProvider.signAndSendTransaction({ serialize: () => bytes, serializeMessage: () => bytes })
-      : await connectedProvider.request({ method: 'signAndSendTransaction', params: { message: txB64 } });
-    const sig = sigRes?.signature || String(sigRes || '');
-    lastResults[mode] = { ...res, txSignature: sig, solscanUrl: sig ? 'https://solscan.io/tx/' + sig : '' };
-    show('out-'+mode, lastResults[mode]);
+    show('out-'+mode, 'Waiting for your wallet...\\n\\n' + describeCreated(mode, res));
+    const bh = await (await fetch('/api/blockhash')).json();
+    if(!bh.blockhash) throw new Error(bh.error || 'No recent blockhash');
+    const tx = buildPaymentTx(window.solanaWeb3, res, connectedWallet, bh.blockhash);
+    const sigRes = await connectedProvider.signAndSendTransaction(tx);
+    const sig = String(sigRes?.signature || sigRes || '');
+    lastResults[mode] = { ...res, txSignature: sig, solscanUrl: 'https://solscan.io/tx/' + sig };
+    document.getElementById('btn-sign-'+mode).style.display = 'none';
+    await followTransfer(mode);
   } catch(e){
-    show('out-'+mode, { error: 'Phantom signing cancelled or rejected', detail: String(e?.message || e) });
+    show('out-'+mode, { error: 'Payment was not sent', detail: String(e?.message || e) });
+  }
+}
+async function followTransfer(mode){
+  const paid = lastResults[mode];
+  for(let i = 0; i < 90; i++){
+    if(lastResults[mode].transferId !== paid.transferId) return;
+    try {
+      const r = await fetch('/api/transfers/' + paid.transferId);
+      if(r.ok) lastResults[mode] = { ...paid, ...(await r.json()) };
+    } catch(e){ /* keep the last known state and try again */ }
+    const cur = lastResults[mode];
+    const hops = cur.progress?.hops ? '\\nHops        ' + cur.progress.hops.done + '/' + cur.progress.hops.total : '';
+    show('out-'+mode, 'Payment sent.\\n\\nStatus      ' + cur.status + hops
+      + '\\nTransfer ID ' + cur.transferId + '\\nSignature   ' + cur.txSignature + '\\nSolscan     ' + cur.solscanUrl);
+    if(FINAL_STATUS.test(cur.status)) return;
+    await new Promise(done => setTimeout(done, 10000));
   }
 }
 function buildReceiptRow(mode, res){
   const now = new Date().toISOString();
-  const id = res?.transferId || res?.id || res?.data?.id || 'quote-' + Date.now();
-  const token = mode === 'single' ? document.getElementById('s-token').value : (mode === 'multi' ? document.getElementById('m-token').value : (res?.token || 'SOL/USDC'));
-  const amount = mode === 'single' ? document.getElementById('s-amount').value : (res?.totalAmountTokens || res?.amountTokens || '');
-  const hops = mode === 'single' ? document.getElementById('s-hops').value : (mode === 'multi' ? document.getElementById('m-hops').value : (res?.hops || ''));
+  const id = res?.transferId || res?.id || '';
+  const paid = Boolean(res?.txSignature) || /^(screening|in_transit|paying|delivered|completed)$/.test(res?.status || '');
+  const token = mode === 'single' ? document.getElementById('s-token').value : (mode === 'multi' ? document.getElementById('m-token').value : (res?.tokenMint || (res?.transferId ? 'SOL' : '')));
+  const amount = mode === 'single' ? document.getElementById('s-amount').value : (res?.totalTokens || (res?.amount ? rawToUi(res.amount, res.tokenMint ? 6 : 9) : ''));
+  const hops = mode === 'single' ? document.getElementById('s-hops').value : (mode === 'multi' ? document.getElementById('m-hops').value : (res?.progress?.hops?.total || ''));
   return {
     timestamp_utc: now,
     mode,
     transfer_id: id,
-    source_wallet: connectedWallet || 'not_connected',
+    source_wallet: res?.payer || res?.refundAddress || connectedWallet || 'not_connected',
     token,
     amount,
     hops,
     fee_pct: '0.50%',
-    compliance: 'TRM Labs Screened',
+    total_paid_raw: res?.payment?.amount || '',
+    screening: /^(in_transit|paying|delivered|completed)$/.test(res?.status || '') ? 'passed' : (paid ? 'pending' : 'not_run'),
     tx_signature: res?.txSignature || '',
-    status: res?.status || (res?.ok === false ? 'error' : 'quoted_or_created')
+    status: res?.status || (res?.error ? 'error' : 'quoted')
   };
 }
 function downloadFile(filename, content, mime){
@@ -305,18 +381,19 @@ async function estimateSingle(){
   show('out-single', res);
 }
 async function createSingle(){
+  if(!(await requireWallet('single'))) return;
   show('out-single', 'Creating MultiHopper transfer...');
   const res = await postJson('/api/transfers', {
     token: document.getElementById('s-token').value,
     amountTokens: document.getElementById('s-amount').value,
-    sourceOwner: connectedWallet || '9vukPnZVjyGdqxM3779QQh4AcGhC99oPsLhfg77gJW2Q',
+    sourceOwner: connectedWallet,
     recipientWallet: document.getElementById('s-recipient').value.trim(),
     hops: Number(document.getElementById('s-hops').value),
     arrivalSeconds: Number(document.getElementById('s-arrival').value)
   });
   lastResults.single = res;
-  document.getElementById('btn-sign-single').style.display = extractUnsignedTx(res) ? 'inline-block' : 'none';
-  show('out-single', res);
+  document.getElementById('btn-sign-single').style.display = isPayable(res) ? 'inline-block' : 'none';
+  show('out-single', describeCreated('single', res));
 }
 async function estimateMulti(){
   show('out-multi', 'Validating CSV & quoting batch...');
@@ -329,16 +406,17 @@ async function estimateMulti(){
   show('out-multi', res);
 }
 async function createMulti(){
+  if(!(await requireWallet('multi'))) return;
   show('out-multi', 'Creating Multi-Send routed batch...');
   const res = await postJson('/api/multisend', {
     token: document.getElementById('m-token').value,
     hops: Number(document.getElementById('m-hops').value),
-    sourceOwner: connectedWallet || '9vukPnZVjyGdqxM3779QQh4AcGhC99oPsLhfg77gJW2Q',
+    sourceOwner: connectedWallet,
     csv: document.getElementById('m-csv').value
   });
   lastResults.multi = res;
-  document.getElementById('btn-sign-multi').style.display = extractUnsignedTx(res) ? 'inline-block' : 'none';
-  show('out-multi', res);
+  document.getElementById('btn-sign-multi').style.display = isPayable(res) ? 'inline-block' : 'none';
+  show('out-multi', describeCreated('multi', res));
 }
 async function trackTransfer(){
   const id = document.getElementById('t-id').value.trim();
@@ -350,7 +428,7 @@ async function trackTransfer(){
   show('out-track', data);
 }
 let watchRun = 0;
-const FINAL_STATUS = /^(completed|complete|failed|cancelled|canceled|expired|refunded)$/i;
+const FINAL_STATUS = /^(delivered|completed|complete|failed|cancelled|canceled|expired|refunded|payment_window_closed)$/i;
 function parseWatchIds(text){
   return [...new Set(String(text || '').split(/[\\s,]+/).filter(Boolean))].slice(0, 20);
 }

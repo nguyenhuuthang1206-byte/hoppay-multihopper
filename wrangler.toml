@@ -6,7 +6,7 @@ preview_urls = false
 
 [vars]
 MULTIHOPPER_ENV = "mainnet"
-DEFAULT_HOPS = "5"
-DEFAULT_ARRIVAL_SECONDS = "180"
+DEFAULT_HOPS = "3"
+DEFAULT_ARRIVAL_SECONDS = "600"
 
 # Set secret via: npx wrangler secret put MULTIHOPPER_API_KEY

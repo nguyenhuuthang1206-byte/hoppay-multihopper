@@ -3,10 +3,18 @@
 Non-custodial Solana multi-hop transfer and DAO payroll app built on the **MultiHopper API** (`https://multihopper.com` / `https://devnet.multihopper.com`).
 
 ## Features
-- **Single Private Send:** Route SOL, USDC, or USDT across 2–12 configurable hops and custom arrival windows with TRM Labs screening built into MultiHopper contracts.
-- **Multi-Send Payroll (CSV):** Validate and route up to 20 Solana recipients in a single MultiHopper Multi-Send batch.
-- **Route Tracking & Usage:** Check transfer status (`GET /api/transfers/:id`) and integration fee/volume metrics (`GET /api/usage`).
-- **MCP Endpoint (`POST /mcp`):** Exposes `hoppay_estimate_route` and `hoppay_quote_multisend` for autonomous AI agents.
+- **Single send:** route SOL, USDC or USDT through 1-10 hops. You sign one plain payment in Phantom; refunds go back to the paying wallet.
+- **Payroll batch (CSV):** up to 20 recipients in one routed transfer, still one signature.
+- **Status and usage:** follow a transfer until it is delivered, watch a batch of IDs, and read `GET /api/usage`.
+- **Receipts:** CSV or JSON with the transfer ID, status and Solana signature.
+- **MCP endpoint (`POST /mcp`):** `hoppay_estimate_route` and `hoppay_quote_multisend`. It never signs or moves funds.
+
+## How a payment works
+1. `POST /api/transfers` creates a MultiHopper v2 transfer and returns one address, one exact amount and a 30-minute payment window.
+2. The page builds a single transaction for that amount and asks your wallet to sign it.
+3. MultiHopper screens the wallets, runs the hops and pays the recipient. The page polls the status every 10 seconds.
+
+Cost: 0.5% of the delivered amount, $0.04 per screened wallet, a small network fee, and a hop fee that starts above $50. The page shows the exact total before you sign.
 
 ## Setup & Deployment
 ```bash

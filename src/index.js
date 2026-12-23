@@ -1,10 +1,12 @@
 import {
   TOKENS,
-  buildPreviewEstimate,
+  buildEstimate,
   callMultiHopper,
   clampArrivalSeconds,
   clampHops,
+  fromRawAmount,
   getBaseUrl,
+  getLatestBlockhash,
   isValidSolanaAddress,
   parseCsvDestinations,
   resolveToken,
@@ -47,7 +49,7 @@ const MCP_TOOLS = [
       properties: {
         token: { type: "string", enum: ["SOL", "USDC", "USDT"] },
         amountTokens: { type: "string" },
-        hops: { type: "integer", minimum: 2, maximum: 12 },
+        hops: { type: "integer", minimum: 1, maximum: 10 },
       },
       required: ["token", "amountTokens"],
     },
@@ -60,34 +62,59 @@ const MCP_TOOLS = [
       properties: {
         token: { type: "string", enum: ["SOL", "USDC", "USDT"] },
         csv: { type: "string", description: "Lines of 'wallet, amount'" },
-        hops: { type: "integer", minimum: 2, maximum: 12 },
+        hops: { type: "integer", minimum: 1, maximum: 10 },
       },
       required: ["token", "csv"],
     },
   },
 ];
 
+async function priceEstimate(env, token, amountTokens, hops, destinations, fetchImpl) {
+  const base = { token, amountTokens, hops, destinations };
+  if (!env?.MULTIHOPPER_API_KEY) return buildEstimate(base);
+  // The v1 estimate has no side effects and carries the live USD value; v2 has no quote endpoint.
+  const usd = async (t, amount) => {
+    const r = await callMultiHopper(env, "POST", "/api/v1/transfers/estimate", {
+      tokenMint: t.mint,
+      amountRaw: toRawAmount(amount, t.decimals),
+      tokenDecimals: t.decimals,
+      hops: 3,
+    }, fetchImpl);
+    return Number(r.data?.usdEquivalent) || null;
+  };
+  const solPriceUsd = await usd(TOKENS.SOL, "1");
+  const usdValue = token.symbol === "SOL"
+    ? (solPriceUsd ? solPriceUsd * Number(amountTokens) : null)
+    : await usd(token, amountTokens);
+  return buildEstimate({ ...base, solPriceUsd, usdValue });
+}
+
 async function handleEstimate(env, body, fetchImpl) {
   const token = resolveToken(body.token || body.tokenSymbol || body.tokenMint);
   if (!token) return jsonRes({ error: "Unsupported token (use SOL, USDC, or USDT)" }, 400);
-  const amountRaw = toRawAmount(body.amountTokens, token.decimals);
-  const hops = clampHops(body.hops, Number(env?.DEFAULT_HOPS || 5));
+  toRawAmount(body.amountTokens, token.decimals);
+  const hops = clampHops(body.hops, Number(env?.DEFAULT_HOPS || 3));
+  return jsonRes(await priceEstimate(env, token, String(body.amountTokens).trim(), hops, 1, fetchImpl));
+}
 
+// MultiHopper v2: the response names one address and one exact amount; the payer signs a plain transfer.
+async function createV2(env, { token, payer, amountRaw, target, hops, arrivalSeconds, referenceId }, fetchImpl) {
+  const payload = {
+    payer,
+    refundAddress: payer,
+    amount: amountRaw,
+    ...target,
+    hopCount: hops,
+    arrivalTime: new Date(Date.now() + arrivalSeconds * 1000).toISOString(),
+    referenceId,
+  };
+  if (token.symbol !== "SOL") payload.tokenMint = token.mint;
   if (!env?.MULTIHOPPER_API_KEY) {
-    return jsonRes(buildPreviewEstimate({ token, amountTokens: body.amountTokens, hops }));
+    return jsonRes({ mode: "preview_no_api_key", readyToExecute: false, validatedPayload: payload });
   }
-  const upstream = await callMultiHopper(
-    env,
-    "POST",
-    "/api/v1/transfers/estimate",
-    {
-      tokenMint: token.mint,
-      amountRaw,
-      tokenDecimals: token.decimals,
-      hops,
-    },
-    fetchImpl
-  );
+  const upstream = await callMultiHopper(env, "POST", "/api/v2/solana/transfers", payload, fetchImpl, {
+    "Idempotency-Key": referenceId,
+  });
   return jsonRes(upstream.data || { error: upstream.error }, upstream.status);
 }
 
@@ -100,89 +127,49 @@ async function handleCreateTransfer(env, body, fetchImpl) {
   if (!isValidSolanaAddress(body.recipientWallet)) {
     return jsonRes({ error: "Valid recipientWallet Solana address is required" }, 400);
   }
-  const amountRaw = toRawAmount(body.amountTokens, token.decimals);
-  const hops = clampHops(body.hops, Number(env?.DEFAULT_HOPS || 5));
-  const arrivalSeconds = clampArrivalSeconds(
-    body.arrivalSeconds,
-    Number(env?.DEFAULT_ARRIVAL_SECONDS || 180)
-  );
-
-  const payload = {
-    tokenMint: token.mint,
-    amountRaw,
-    amountTokens: String(body.amountTokens),
-    tokenDecimals: token.decimals,
-    tokenSymbol: token.symbol,
-    sourceOwner: body.sourceOwner.trim(),
-    recipientWallet: body.recipientWallet.trim(),
-    hops,
-    arrivalSeconds,
-    externalId: String(body.externalId || `hoppay-${Date.now()}`),
-  };
-
-  if (!env?.MULTIHOPPER_API_KEY) {
-    return jsonRes(
-      {
-        mode: "preview_no_api_key",
-        readyToExecute: false,
-        validatedPayload: payload,
-        estimate: buildPreviewEstimate({ token, amountTokens: body.amountTokens, hops }),
-        nextStep: "Set MULTIHOPPER_API_KEY secret via `npx wrangler secret put MULTIHOPPER_API_KEY` to execute on Solana.",
-      },
-      200
-    );
-  }
-
-  const upstream = await callMultiHopper(env, "POST", "/api/v1/transfers", payload, fetchImpl);
-  return jsonRes(upstream.data || { error: upstream.error }, upstream.status);
+  return createV2(env, {
+    token,
+    payer: body.sourceOwner.trim(),
+    amountRaw: toRawAmount(body.amountTokens, token.decimals),
+    target: { destination: body.recipientWallet.trim() },
+    hops: clampHops(body.hops, Number(env?.DEFAULT_HOPS || 3)),
+    arrivalSeconds: clampArrivalSeconds(body.arrivalSeconds, Number(env?.DEFAULT_ARRIVAL_SECONDS || 600)),
+    referenceId: String(body.externalId || `hoppay-${crypto.randomUUID()}`).slice(0, 128),
+  }, fetchImpl);
 }
 
 async function handleMultiSend(env, body, isQuoteOnly, fetchImpl) {
   const token = resolveToken(body.token || "USDC");
   if (!token) return jsonRes({ error: "Unsupported token (use SOL, USDC, or USDT)" }, 400);
-  const hops = clampHops(body.hops, 4);
-  const parsed = parseCsvDestinations(body.csv);
-
+  const hops = clampHops(body.hops, 3);
   let totalRaw = 0n;
-  const destinations = parsed.map((d) => {
-    const raw = toRawAmount(d.amountTokens, token.decimals);
-    totalRaw += BigInt(raw);
-    return {
-      recipientWallet: d.recipientWallet,
-      amountRaw: raw,
-      amountTokens: d.amountTokens,
-    };
+  const destinations = parseCsvDestinations(body.csv).map((d) => {
+    const amount = toRawAmount(d.amountTokens, token.decimals);
+    totalRaw += BigInt(amount);
+    return { address: d.recipientWallet, amount };
   });
-  const totalTokens = (Number(totalRaw) / 10 ** token.decimals).toString();
+  const totalTokens = fromRawAmount(totalRaw, token.decimals);
 
-  if (isQuoteOnly || !env?.MULTIHOPPER_API_KEY) {
+  if (isQuoteOnly) {
     return jsonRes({
-      mode: env?.MULTIHOPPER_API_KEY ? "quoted" : "preview_no_api_key",
       recipientCount: destinations.length,
       totalTokens,
-      totalRaw: totalRaw.toString(),
-      estimate: buildPreviewEstimate({ token, amountTokens: totalTokens, hops }),
+      estimate: await priceEstimate(env, token, totalTokens, hops, destinations.length, fetchImpl),
       destinations,
     });
   }
-
   if (!isValidSolanaAddress(body.sourceOwner)) {
     return jsonRes({ error: "Valid sourceOwner Solana address is required" }, 400);
   }
-  const payload = {
-    tokenMint: token.mint,
+  return createV2(env, {
+    token,
+    payer: body.sourceOwner.trim(),
     amountRaw: totalRaw.toString(),
-    amountTokens: totalTokens,
-    tokenDecimals: token.decimals,
-    tokenSymbol: token.symbol,
-    sourceOwner: body.sourceOwner.trim(),
-    destinations,
+    target: { destinations },
     hops,
-    arrivalSeconds: clampArrivalSeconds(body.arrivalSeconds, 180),
-    externalId: String(body.externalId || `hoppay-batch-${Date.now()}`),
-  };
-  const upstream = await callMultiHopper(env, "POST", "/api/v1/transfers", payload, fetchImpl);
-  return jsonRes(upstream.data || { error: upstream.error }, upstream.status);
+    arrivalSeconds: clampArrivalSeconds(body.arrivalSeconds, 600),
+    referenceId: String(body.externalId || `hoppay-batch-${crypto.randomUUID()}`).slice(0, 128),
+  }, fetchImpl);
 }
 
 async function handleMcp(env, body, fetchImpl) {
@@ -194,7 +181,7 @@ async function handleMcp(env, body, fetchImpl) {
       result: {
         protocolVersion: "2025-03-26",
         capabilities: { tools: {} },
-        serverInfo: { name: "hoppay-multihopper", version: "1.0.0" },
+        serverInfo: { name: "hoppay-multihopper", version: "1.2.0" },
       },
     });
   }
@@ -273,29 +260,9 @@ export async function handleRequest(request, env, fetchImpl = fetch) {
       return await handleMultiSend(env, body, false, fetchImpl);
     }
 
-    const prepMatch = path.match(/^\/api\/transfers\/([A-Za-z0-9_-]+)\/prepare$/);
-    if (request.method === "POST" && prepMatch) {
-      const upstream = await callMultiHopper(
-        env,
-        "POST",
-        `/api/v1/transfers/${prepMatch[1]}/prepare`,
-        {},
-        fetchImpl
-      );
-      return jsonRes(upstream.data || { error: upstream.error }, upstream.status);
-    }
-
-    const confMatch = path.match(/^\/api\/transfers\/([A-Za-z0-9_-]+)\/confirm$/);
-    if (request.method === "POST" && confMatch) {
-      const body = await readJsonBody(request);
-      const upstream = await callMultiHopper(
-        env,
-        "POST",
-        `/api/v1/transfers/${confMatch[1]}/confirm-broadcast`,
-        body,
-        fetchImpl
-      );
-      return jsonRes(upstream.data || { error: upstream.error }, upstream.status);
+    if (request.method === "GET" && path === "/api/blockhash") {
+      const v = await getLatestBlockhash(env, fetchImpl);
+      return v ? jsonRes(v) : jsonRes({ error: "Solana RPC unavailable, retry shortly" }, 503);
     }
 
     const getMatch = path.match(/^\/api\/transfers\/([A-Za-z0-9_-]+)$/);
@@ -303,7 +270,9 @@ export async function handleRequest(request, env, fetchImpl = fetch) {
       const upstream = await callMultiHopper(
         env,
         "GET",
-        `/api/v1/transfers/${getMatch[1]}`,
+        /^[0-9a-f]{64}$/i.test(getMatch[1])
+          ? `/api/v2/solana/transfers/${getMatch[1]}`
+          : `/api/v1/transfers/${getMatch[1]}`,
         null,
         fetchImpl
       );

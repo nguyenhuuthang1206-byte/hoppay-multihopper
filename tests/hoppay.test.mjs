@@ -39,23 +39,27 @@ test("POST /api/estimate works in preview mode and forwards cleanly when API key
   assert.equal(j1.integratorShareBps, 25);
   assert.equal(j1.estimatedFeeTokens, 5);
 
-  let calledUrl = "";
   const mockFetch = async (url, init) => {
-    calledUrl = url;
+    assert.equal(url, "https://devnet.multihopper.com/api/v1/transfers/estimate");
     assert.equal(init.headers["x-api-key"], "mh_test_demo");
-    return new Response(JSON.stringify({ tier: "standard", percentFeeBps: 50 }), { status: 200 });
+    const sol = Number(JSON.parse(init.body).amountRaw) / 1e9;
+    return new Response(JSON.stringify({ usdEquivalent: sol * 60 }), { status: 200 });
   };
   const r2 = await handleRequest(
     new Request("https://hoppay.test/api/estimate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ token: "SOL", amountTokens: "2", hops: 5 }),
+      body: JSON.stringify({ token: "SOL", amountTokens: "2", hops: 3 }),
     }),
     { MULTIHOPPER_ENV: "devnet", MULTIHOPPER_API_KEY: "mh_test_demo" },
     mockFetch
   );
-  assert.equal(r2.status, 200);
-  assert.equal(calledUrl, "https://devnet.multihopper.com/api/v1/transfers/estimate");
+  // Worked example from the MultiHopper pricing page: 2 SOL at $60, 3 hops, one destination.
+  const j2 = await r2.json();
+  assert.equal(j2.estimatedFeeTokens, 0.01);
+  assert.equal(j2.hopFeeLamports, 622222);
+  assert.equal(j2.networkFeeLamports, 49000);
+  assert.equal(j2.screeningFeeLamports, 1333333);
 });
 
 test("Multi-Send CSV validates up to 20 wallets and rejects >20 or bad addresses", async () => {

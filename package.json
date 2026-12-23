@@ -1,6 +1,6 @@
 {
   "name": "hoppay-multihopper",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
   "description": "Routed Solana payroll, Multi-Send payouts, and private transfers powered by MultiHopper API + MCP.",
