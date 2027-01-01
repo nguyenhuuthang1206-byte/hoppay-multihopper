@@ -77,29 +77,63 @@ export function clampArrivalSeconds(sec, fallback = 180) {
   return Math.min(86400, Math.max(30, n));
 }
 
-export function parseCsvDestinations(csvText) {
-  const lines = String(csvText || "")
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l && !l.startsWith("#"));
-  if (lines.length === 0) throw new Error("No destinations provided");
-  if (lines.length > 20) throw new Error("MultiHopper supports up to 20 destinations per transfer");
-  const out = [];
-  for (let i = 0; i < lines.length; i++) {
-    const parts = lines[i].split(/[,\s]+/).filter(Boolean);
-    if (parts.length < 2) {
-      throw new Error(`Line ${i + 1}: expected "wallet, amount"`);
-    }
-    const [wallet, amount] = parts;
-    if (!isValidSolanaAddress(wallet)) {
-      throw new Error(`Line ${i + 1}: invalid Solana wallet address`);
-    }
-    if (!/^\d+(\.\d+)?$/.test(amount) || Number(amount) <= 0) {
-      throw new Error(`Line ${i + 1}: invalid amount`);
-    }
-    out.push({ recipientWallet: wallet, amountTokens: amount });
+function splitCsvLine(line) {
+  const sep = line.includes("\t") ? "\t" : line.includes(";") ? ";" : ",";
+  const cells = [];
+  let cell = "";
+  let quoted = false;
+  for (const ch of line) {
+    if (ch === '"') quoted = !quoted;
+    else if (ch === sep && !quoted) {
+      cells.push(cell.trim());
+      cell = "";
+    } else cell += ch;
   }
-  return out;
+  cells.push(cell.trim());
+  return cells.length === 1 ? line.replace(/"/g, "").trim().split(/\s+/) : cells;
+}
+
+// Accepts 250, 1250.5, "1,250.50" and $250. Anything ambiguous, such as 1.250,50, is refused.
+function readAmount(cell) {
+  const s = cell.replace(/^\$\s*/, "").replace(/\s*(USDC|USDT|SOL)$/i, "");
+  if (/^\d+(\.\d+)?$/.test(s)) return s;
+  if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) return s.replace(/,/g, "");
+  return null;
+}
+
+// Rows need one Solana address and one amount, in any column order. A name column is fine.
+export function parseCsvDestinations(csvText) {
+  const rows = String(csvText || "")
+    .replace(/^\uFEFF/, "")
+    .split(/\r?\n/)
+    .map((text, i) => ({ text: text.trim(), line: i + 1 }))
+    .filter((r) => r.text && !r.text.startsWith("#"));
+  if (rows.length > 1) {
+    const first = splitCsvLine(rows[0].text);
+    const isHeader = !first.some((c) => isValidSolanaAddress(c) || /\d/.test(c)) &&
+      first.some((c) => /wallet|address|recipient/i.test(c));
+    if (isHeader) rows.shift();
+  }
+  if (rows.length === 0) throw new Error("No destinations provided");
+  if (rows.length > 20) {
+    throw new Error(`${rows.length} rows found. One run supports up to 20 destinations, so split the list`);
+  }
+  const seen = new Map();
+  return rows.map(({ text, line }) => {
+    const cells = splitCsvLine(text);
+    if (cells.length < 2) throw new Error(`Line ${line}: expected "wallet, amount"`);
+    const wallets = cells.filter(isValidSolanaAddress);
+    if (wallets.length === 0) throw new Error(`Line ${line}: invalid Solana wallet address`);
+    if (wallets.length > 1) throw new Error(`Line ${line}: more than one wallet address`);
+    const amounts = cells.filter((c) => c !== wallets[0]).map(readAmount).filter((v) => v !== null);
+    if (amounts.length > 1) throw new Error(`Line ${line}: more than one number, keep only the amount`);
+    if (amounts.length === 0 || Number(amounts[0]) <= 0) throw new Error(`Line ${line}: invalid amount`);
+    if (seen.has(wallets[0])) {
+      throw new Error(`Line ${line}: same wallet as line ${seen.get(wallets[0])}, merge the two rows`);
+    }
+    seen.set(wallets[0], line);
+    return { recipientWallet: wallets[0], amountTokens: amounts[0] };
+  });
 }
 
 // Orientation only. Mirrors the public v2 price list: 0.5%, a hop fee that starts above $50,
@@ -123,6 +157,7 @@ export function buildEstimate({ token, amountTokens, hops, destinations = 1, sol
     hops,
     destinations,
     percentFeeBps: feeBps,
+    solPriceUsd,
     integratorShareBps: 25,
     estimatedFeeTokens,
     hopFeeLamports,

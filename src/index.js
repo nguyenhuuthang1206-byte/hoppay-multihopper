@@ -43,7 +43,7 @@ async function readJsonBody(request, maxBytes = 65536) {
 const MCP_TOOLS = [
   {
     name: "hoppay_estimate_route",
-    description: "Estimate MultiHopper routed Solana transfer fees (0.50% standard tier, TRM Labs compliance).",
+    description: "Estimate MultiHopper routed Solana transfer fees (0.5% of the amount plus SOL fees).",
     inputSchema: {
       type: "object",
       properties: {
@@ -61,7 +61,7 @@ const MCP_TOOLS = [
       type: "object",
       properties: {
         token: { type: "string", enum: ["SOL", "USDC", "USDT"] },
-        csv: { type: "string", description: "Lines of 'wallet, amount'" },
+        csv: { type: "string", description: "Rows with one wallet and one amount, up to 20" },
         hops: { type: "integer", minimum: 1, maximum: 10 },
       },
       required: ["token", "csv"],
@@ -181,7 +181,7 @@ async function handleMcp(env, body, fetchImpl) {
       result: {
         protocolVersion: "2025-03-26",
         capabilities: { tools: {} },
-        serverInfo: { name: "hoppay-multihopper", version: "1.2.0" },
+        serverInfo: { name: "hoppay-multihopper", version: "1.3.0" },
       },
     });
   }

@@ -9,46 +9,47 @@ export function renderAppHtml({ envMode, hasApiKey }) {
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>HopPay — Routed Solana Payroll & Private Multi-Send</title>
-<meta name="description" content="Programmable multi-hop SOL and USDC transfers, 20-wallet DAO payroll Multi-Send, and built-in TRM Labs compliance powered by MultiHopper." />
+<title>HopPay: routed Solana payouts for teams</title>
+<meta name="description" content="Pay up to 20 people in SOL, USDC or USDT from one CSV. The payout arrives through a route, so the team wallet is not the sender." />
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;600;700&display=swap" />
 <style>
-  :root{--bg:#080c14;--card:#101726;--card2:#0c121e;--line:#1e293b;--txt:#f1f5f9;--muted:#94a3b8;--accent:#22d3ee;--green:#10b981;--amber:#f59e0b;--red:#ef4444}
-  *{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,sans-serif}
-  body{background:radial-gradient(circle at 15% 10%,#13203b,var(--bg) 55%);color:var(--txt);min-height:100vh;padding:24px 16px 64px}
+  :root{--bg:#e9f0e4;--card:#fbfdf9;--card2:#f1f6ed;--line:#bfcfb9;--txt:#14231a;--muted:#4a5c50;--accent:#1d6742;--green:#1d6742;--amber:#8a5a00;--red:#c2371a}
+  *{box-sizing:border-box;margin:0;padding:0;font-family:'IBM Plex Sans','Segoe UI',system-ui,sans-serif}
+  body{background:var(--bg);color:var(--txt);min-height:100vh;padding:24px 16px 64px}
   .wrap{max-width:980px;margin:0 auto}
   header{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:24px}
   .brand{display:flex;align-items:center;gap:12px}
-  .logo{width:38px;height:38px;border-radius:10px;background:linear-gradient(135deg,#06b6d4,#10b981);display:grid;place-items:center;font-weight:900;color:#04131c;font-size:18px}
-  .brand h1{font-size:21px;font-weight:800;letter-spacing:-.4px}
+  .logo{width:38px;height:38px;border-radius:6px;background:var(--txt);display:grid;place-items:center;font-weight:700;color:#e9f0e4;font-size:18px}
+  .brand h1{font-size:21px;font-weight:700;letter-spacing:-.4px}
   .brand small{display:block;color:var(--muted);font-size:12px}
   .actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
   .badge{padding:6px 12px;border-radius:999px;font-size:12px;font-weight:700;letter-spacing:.3px}
-  .badge-live{background:rgba(16,185,129,.15);color:#6ee7b7;border:1px solid rgba(16,185,129,.4)}
-  .badge-preview{background:rgba(245,158,11,.14);color:#fcd34d;border:1px solid rgba(245,158,11,.35)}
-  .btn-wallet{background:#1e293b;color:var(--txt);border:1px solid #334155;padding:8px 14px;border-radius:10px;font-size:13px;font-weight:600;cursor:pointer}
+  .badge-live{background:#dcead4;color:#14502f;border:1px solid #8fb58a}
+  .badge-preview{background:#fbf0d6;color:#6b4600;border:1px solid #d9b86a}
+  .btn-wallet{background:var(--card);color:var(--txt);border:1px solid var(--txt);padding:8px 14px;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer}
   .btn-wallet:hover{border-color:var(--accent)}
-  .hero{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:22px 24px;margin-bottom:20px;display:grid;grid-template-columns:1.4fr 1fr;gap:20px;align-items:center}
-  .hero h2{font-size:24px;font-weight:800;margin-bottom:8px;line-height:1.2}
+  .hero{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:22px 24px;margin-bottom:20px;display:grid;grid-template-columns:1.4fr 1fr;gap:20px;align-items:center}
+  .hero h2{font-size:24px;font-weight:700;margin-bottom:8px;line-height:1.2}
   .hero p{color:var(--muted);font-size:14px;line-height:1.55}
   .pills{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-  .pill{background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:12px}
+  .pill{background:var(--card2);border:1px solid var(--line);border-radius:6px;padding:12px}
   .pill b{display:block;font-size:16px;color:var(--accent);margin-bottom:2px}
   .pill span{font-size:12px;color:var(--muted)}
   .tabs{display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap}
-  .tab{background:var(--card);color:var(--muted);border:1px solid var(--line);padding:10px 16px;border-radius:12px;font-size:14px;font-weight:600;cursor:pointer}
-  .tab.active{background:rgba(34,211,238,.12);color:var(--txt);border-color:rgba(34,211,238,.5)}
-  .panel{display:none;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:24px}
+  .tab{background:var(--card);color:var(--muted);border:1px solid var(--line);padding:10px 16px;border-radius:6px;font-size:14px;font-weight:600;cursor:pointer}
+  .tab.active{background:var(--txt);color:#f1f6ed;border-color:var(--txt)}
+  .panel{display:none;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:24px}
   .panel.active{display:block}
   .grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
   .field{margin-bottom:14px}
   label{display:block;font-size:12px;font-weight:600;color:var(--muted);margin-bottom:6px;text-transform:uppercase;letter-spacing:.4px}
-  input,select,textarea{width:100%;background:var(--card2);border:1px solid #293548;color:var(--txt);border-radius:10px;padding:11px 13px;font-size:14px;outline:none}
+  input,select,textarea{width:100%;background:var(--card2);border:1px solid #8ba288;color:var(--txt);border-radius:6px;padding:11px 13px;font-size:14px;outline:none}
   input:focus,select:focus,textarea:focus{border-color:var(--accent)}
-  textarea{min-height:120px;font-family:ui-monospace,Consolas,monospace;font-size:13px}
+  textarea{min-height:170px;font-family:'IBM Plex Mono',ui-monospace,Consolas,monospace;font-size:13px}
   .row-btns{display:flex;gap:10px;flex-wrap:wrap;margin-top:8px}
-  .btn-primary{background:linear-gradient(90deg,#06b6d4,#10b981);color:#04131c;border:none;padding:12px 20px;border-radius:10px;font-size:14px;font-weight:800;cursor:pointer}
-  .btn-sec{background:#1e293b;color:var(--txt);border:1px solid #334155;padding:12px 18px;border-radius:10px;font-size:14px;font-weight:600;cursor:pointer}
-  .out{margin-top:16px;background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:14px;font-family:ui-monospace,Consolas,monospace;font-size:12.5px;color:#cbd5e1;white-space:pre-wrap;word-break:break-word;display:none}
+  .btn-primary{background:var(--red);color:#fff;border:none;padding:12px 20px;border-radius:6px;font-size:14px;font-weight:700;cursor:pointer}
+  .btn-sec{background:var(--card);color:var(--txt);border:1px solid #8ba288;padding:12px 18px;border-radius:6px;font-size:14px;font-weight:600;cursor:pointer}
+  .out{margin-top:16px;background:var(--card2);border:1px solid var(--line);border-radius:6px;padding:14px;font-family:'IBM Plex Mono',ui-monospace,Consolas,monospace;font-size:12.5px;color:var(--txt);white-space:pre-wrap;word-break:break-word;display:none}
   .out.show{display:block}
   .foot{margin-top:26px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:12px;color:var(--muted);font-size:12.5px}
   .foot a{color:var(--accent);text-decoration:none}
@@ -62,7 +63,7 @@ export function renderAppHtml({ envMode, hasApiKey }) {
       <div class="logo">HP</div>
       <div>
         <h1>HopPay</h1>
-        <small>Routed Solana Payroll &amp; Multi-Send · Powered by MultiHopper</small>
+        <small>Team payouts on Solana, routed by MultiHopper</small>
       </div>
     </div>
     <div class="actions">
@@ -73,21 +74,21 @@ export function renderAppHtml({ envMode, hasApiKey }) {
 
   <section class="hero">
     <div>
-      <h2>Discreet multi-hop payouts with built-in TRM Labs compliance.</h2>
-      <p>Send SOL, USDC, or USDT across configurable on-chain hops and arrival windows, or run 20-recipient DAO payroll and token distributions in one routed flow. Funds stay non-custodial in MultiHopper program vaults.</p>
+      <h2>Pay your team without putting the treasury next to every name.</h2>
+      <p>Paste a CSV, check the total, sign once. Up to 20 people are paid from route wallets and not from yours. Every transfer stays public on Solana, so this is not anonymity: amounts are visible and a determined analyst can still follow a route.</p>
     </div>
     <div class="pills">
-      <div class="pill"><b>0.50%</b><span>Standard route fee (0.25% partner share)</span></div>
-      <div class="pill"><b>Up to 20</b><span>Recipients per Multi-Send batch</span></div>
-      <div class="pill"><b>TRM Labs</b><span>Smart-contract screening built in</span></div>
-      <div class="pill"><b>MCP Ready</b><span>Agentic POST /mcp tool endpoint</span></div>
+      <div class="pill"><b>0.50%</b><span>of the amount delivered</span></div>
+      <div class="pill"><b>20 people</b><span>per run, one signature</span></div>
+      <div class="pill"><b>$0.04</b><span>to screen each wallet</span></div>
+      <div class="pill"><b>Beta</b><span>route contracts are not audited yet</span></div>
     </div>
   </section>
 
   <div class="tabs">
-    <button class="tab active" onclick="switchTab('single',this)">Single Private Send</button>
-    <button class="tab" onclick="switchTab('multi',this)">Multi-Send Payroll (CSV)</button>
-    <button class="tab" onclick="switchTab('track',this)">Track Route &amp; Usage</button>
+    <button class="tab active" onclick="switchTab('single',this)">Single payment</button>
+    <button class="tab" onclick="switchTab('multi',this)">Team payout (CSV)</button>
+    <button class="tab" onclick="switchTab('track',this)">Track</button>
   </div>
 
   <div id="tab-single" class="panel active">
@@ -120,9 +121,9 @@ export function renderAppHtml({ envMode, hasApiKey }) {
       </div>
     </div>
     <div class="row-btns">
-      <button class="btn-sec" onclick="estimateSingle()">Estimate Route Fee</button>
-      <button class="btn-primary" onclick="createSingle()">Create Routed Transfer</button>
-      <button id="btn-sign-single" class="btn-sec" style="display:none;border-color:var(--green);color:#6ee7b7" onclick="signLatest('single')">Sign &amp; Send via Phantom</button>
+      <button class="btn-sec" onclick="estimateSingle()">Check total</button>
+      <button class="btn-primary" onclick="createSingle()">Create payment</button>
+      <button id="btn-sign-single" class="btn-sec" style="display:none;border-color:var(--green);color:var(--green)" onclick="signLatest('single')">Sign &amp; Send via Phantom</button>
       <button class="btn-sec" onclick="exportReceipt('single','csv')">Receipt CSV</button>
       <button class="btn-sec" onclick="exportReceipt('single','json')">Receipt JSON</button>
     </div>
@@ -145,15 +146,15 @@ export function renderAppHtml({ envMode, hasApiKey }) {
       </div>
     </div>
     <div class="field">
-      <label>Recipients CSV (up to 20 lines: wallet, amount)</label>
+      <label>Recipients: wallet and amount, up to 20 rows. A header or a name column is fine.</label>
       <textarea id="m-csv" placeholder="9vukPnZVjyGdqxM3779QQh4AcGhC99oPsLhfg77gJW2Q, 250&#10;So11111111111111111111111111111111111111112, 125"></textarea>
     </div>
     <div class="row-btns">
-      <button class="btn-sec" onclick="estimateMulti()">Validate &amp; Quote Batch</button>
-      <button class="btn-primary" onclick="createMulti()">Create Multi-Send Payout</button>
-      <button id="btn-sign-multi" class="btn-sec" style="display:none;border-color:var(--green);color:#6ee7b7" onclick="signLatest('multi')">Sign Batch via Phantom</button>
-      <button class="btn-sec" onclick="exportReceipt('multi','csv')">Payroll Receipt CSV</button>
-      <button class="btn-sec" onclick="exportReceipt('multi','json')">Payroll Receipt JSON</button>
+      <button class="btn-sec" onclick="estimateMulti()">Check list and total</button>
+      <button class="btn-primary" onclick="createMulti()">Create payout</button>
+      <button id="btn-sign-multi" class="btn-sec" style="display:none;border-color:var(--green);color:var(--green)" onclick="signLatest('multi')">Sign Batch via Phantom</button>
+      <button class="btn-sec" onclick="exportReceipt('multi','csv')">Receipt CSV</button>
+      <button class="btn-sec" onclick="exportReceipt('multi','json')">Receipt JSON</button>
     </div>
     <pre id="out-multi" class="out"></pre>
   </div>
@@ -184,8 +185,9 @@ export function renderAppHtml({ envMode, hasApiKey }) {
   </div>
 
   <footer class="foot">
-    <span>Non-custodial Solana routing via MultiHopper API · Built for DePIN &amp; DAO treasuries</span>
+    <span>Built on the MultiHopper API. HopPay never holds your keys or funds.</span>
     <span>
+      <a href="https://github.com/nguyenhuuthang1206-byte/hoppay-multihopper/blob/main/deck/HopPay_Pitch_Deck.pdf" target="_blank">Pitch deck</a> ·
       <a href="/health">Health</a> ·
       <a href="https://t.me/akepo_depin_bot/app" target="_blank">DePIN Pulse Mini App</a> ·
       <a href="https://nguyenhuuthang1206-byte.github.io/multichain-swap-hub/" target="_blank">MultiChainSwapHub</a>
@@ -268,6 +270,22 @@ function buildPaymentTx(web3, res, payerAddress, blockhash){
     tx.add(web3.SystemProgram.transfer({ fromPubkey: payer, toPubkey: to, lamports: BigInt(res.payment.solAmount) }));
   }
   return tx;
+}
+function describeQuote(res, token){
+  if(!res || res.error) return 'Fix this first: ' + ((res && res.error) || 'no answer from the server');
+  const e = res.estimate || res;
+  const people = res.recipientCount || 1;
+  const sol = e.estimatedSolFees;
+  const usd = sol !== null && e.solPriceUsd ? '  (about $' + (sol * e.solPriceUsd).toFixed(2) + ')' : '';
+  const rows = (res.destinations || []).map((d, i) => String(i + 1).padStart(2) + '  ' + d.address.slice(0, 6) + '...' + d.address.slice(-4)
+    + '  ' + rawToUi(d.amount, TOKEN_DECIMALS[token]).padStart(12) + ' ' + token);
+  return 'Estimate. Nothing has been created or sent.\\n\\n'
+    + 'People        ' + people + '\\n'
+    + 'They receive  ' + (res.totalTokens || e.amountTokens) + ' ' + token + '\\n'
+    + 'Route fee     ' + e.estimatedFeeTokens + ' ' + token + '  (0.5%)\\n'
+    + 'Other fees    ' + (sol === null ? 'shown before you sign' : sol.toFixed(6) + ' SOL' + usd) + '\\n'
+    + 'Hops          ' + e.hops
+    + (rows.length ? '\\n\\n' + rows.join('\\n') : '');
 }
 function describeCreated(mode, res){
   if(!isPayable(res)) return res;
@@ -378,7 +396,7 @@ async function estimateSingle(){
     hops: Number(document.getElementById('s-hops').value)
   });
   lastResults.single = res;
-  show('out-single', res);
+  show('out-single', describeQuote(res, document.getElementById('s-token').value));
 }
 async function createSingle(){
   if(!(await requireWallet('single'))) return;
@@ -403,7 +421,7 @@ async function estimateMulti(){
     csv: document.getElementById('m-csv').value
   });
   lastResults.multi = res;
-  show('out-multi', res);
+  show('out-multi', describeQuote(res, document.getElementById('m-token').value));
 }
 async function createMulti(){
   if(!(await requireWallet('multi'))) return;
